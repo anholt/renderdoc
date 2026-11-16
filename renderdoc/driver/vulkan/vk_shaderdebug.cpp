@@ -3836,7 +3836,7 @@ static void CreateInputFetcher(rdcarray<uint32_t> &spv, const rdcarray<SpecConst
                                VulkanCreationInfo::ShaderModuleReflection &shadRefl,
                                BufferStorageMode storageMode, bool usePrimitiveID, bool useSampleID,
                                bool useViewIndex, SubgroupCapability subgroupCapability,
-                               uint32_t maxSubgroupSize)
+                               uint32_t maxSubgroupSize, const SPIRVHeapDescriptorSizes &sizes)
 {
   rdcspv::Editor editor(spv);
 
@@ -3877,6 +3877,7 @@ static void CreateInputFetcher(rdcarray<uint32_t> &spv, const rdcarray<SpecConst
   const bool minimalSubgroups = subgroupCapability != SubgroupCapability::None &&
                                 (threadScope & rdcspv::ThreadScope::Subgroup);
 
+  editor.SetHeapDescriptorSizes(sizes);
   editor.Prepare();
   editor.SetBufferStorageMode(storageMode);
 
@@ -5717,7 +5718,7 @@ ShaderDebugTrace *VulkanReplay::DebugVertex(uint32_t eventId, uint32_t vertid, u
         FileIO::WriteAll(Vulkan_Debug_PSDebugDumpDirPath() + "/debug_vsinput_before.spv", modSpirv);
 
       CreateInputFetcher(modSpirv, spec, shadRefl, m_StorageMode, false, false, useViewIndex,
-                         subgroupCapability, maxSubgroupSize);
+                         subgroupCapability, maxSubgroupSize, m_pDriver->HeapDescriptorSizes());
 
       if(!Vulkan_Debug_PSDebugDumpDirPath().empty())
         FileIO::WriteAll(Vulkan_Debug_PSDebugDumpDirPath() + "/debug_vsinput_after.spv", modSpirv);
@@ -5766,6 +5767,7 @@ ShaderDebugTrace *VulkanReplay::DebugVertex(uint32_t eventId, uint32_t vertid, u
     }
 
     rdcspv::Debugger *debugger = new rdcspv::Debugger;
+    debugger->SetHeapDescriptorSizes(m_pDriver->HeapDescriptorSizes());
     debugger->Parse(shader.spirv.GetSPIRV());
 
     // the per-thread data immediately follows the rdcspv::ResultDataBase header. Every piece of
@@ -6017,6 +6019,7 @@ ShaderDebugTrace *VulkanReplay::DebugVertex(uint32_t eventId, uint32_t vertid, u
     }
 
     rdcspv::Debugger *debugger = new rdcspv::Debugger;
+    debugger->SetHeapDescriptorSizes(m_pDriver->HeapDescriptorSizes());
     debugger->Parse(shader.spirv.GetSPIRV());
 
     global_builtins[ShaderBuiltin::SubgroupSize] = ShaderVariable(rdcstr(), numThreads, 0U, 0U, 0U);
@@ -6298,7 +6301,8 @@ ShaderDebugTrace *VulkanReplay::DebugPixel(uint32_t eventId, uint32_t x, uint32_
       FileIO::WriteAll(Vulkan_Debug_PSDebugDumpDirPath() + "/debug_psinput_before.spv", modSpirv);
 
     CreateInputFetcher(modSpirv, spec, shadRefl, m_StorageMode, usePrimitiveID, useSampleID,
-                       useViewIndex, subgroupCapability, maxSubgroupSize);
+                       useViewIndex, subgroupCapability, maxSubgroupSize,
+                       m_pDriver->HeapDescriptorSizes());
 
     if(!Vulkan_Debug_PSDebugDumpDirPath().empty())
       FileIO::WriteAll(Vulkan_Debug_PSDebugDumpDirPath() + "/debug_psinput_after.spv", modSpirv);
@@ -6458,6 +6462,7 @@ ShaderDebugTrace *VulkanReplay::DebugPixel(uint32_t eventId, uint32_t x, uint32_
   if(winner)
   {
     rdcspv::Debugger *debugger = new rdcspv::Debugger;
+    debugger->SetHeapDescriptorSizes(m_pDriver->HeapDescriptorSizes());
     debugger->Parse(shader.spirv.GetSPIRV());
 
     // the per-thread data immediately follows the rdcspv::ResultDataBase header. Every piece of
@@ -6853,7 +6858,7 @@ ShaderDebugTrace *VulkanReplay::DebugComputeCommon(ShaderStage stage, uint32_t e
         FileIO::WriteAll(Vulkan_Debug_PSDebugDumpDirPath() + "/before_" + filename[idx], modSpirv);
 
       CreateInputFetcher(modSpirv, spec, shadRefl, m_StorageMode, false, false, false,
-                         subgroupCapability, maxSubgroupSize);
+                         subgroupCapability, maxSubgroupSize, m_pDriver->HeapDescriptorSizes());
 
       if(!Vulkan_Debug_PSDebugDumpDirPath().empty())
         FileIO::WriteAll(Vulkan_Debug_PSDebugDumpDirPath() + "/after_" + filename[idx], modSpirv);
@@ -6907,6 +6912,7 @@ ShaderDebugTrace *VulkanReplay::DebugComputeCommon(ShaderStage stage, uint32_t e
     }
 
     rdcspv::Debugger *debugger = new rdcspv::Debugger;
+    debugger->SetHeapDescriptorSizes(m_pDriver->HeapDescriptorSizes());
     debugger->Parse(shader.spirv.GetSPIRV());
 
     // the per-thread data immediately follows the rdcspv::ResultDataBase header. Every piece of
@@ -7239,6 +7245,7 @@ ShaderDebugTrace *VulkanReplay::DebugComputeCommon(ShaderStage stage, uint32_t e
     }
 
     rdcspv::Debugger *debugger = new rdcspv::Debugger;
+    debugger->SetHeapDescriptorSizes(m_pDriver->HeapDescriptorSizes());
     debugger->Parse(shader.spirv.GetSPIRV());
 
     global_builtins[ShaderBuiltin::SubgroupSize] = ShaderVariable(rdcstr(), 1U, 0U, 0U, 0U);

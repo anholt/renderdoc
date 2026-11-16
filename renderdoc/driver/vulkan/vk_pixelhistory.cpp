@@ -413,6 +413,7 @@ private:
 
     {
       rdcspv::Editor editor(modSpirv);
+      editor.SetHeapDescriptorSizes(m_pDriver->HeapDescriptorSizes());
       editor.Prepare();
 
       for(const rdcspv::EntryPoint &entry : editor.GetEntries())
@@ -462,6 +463,7 @@ private:
 
     {
       rdcspv::Editor editor(modSpirv);
+      editor.SetHeapDescriptorSizes(m_pDriver->HeapDescriptorSizes());
       editor.Prepare();
 
       for(const rdcspv::EntryPoint &entry : editor.GetEntries())

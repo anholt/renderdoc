@@ -461,6 +461,8 @@ private:
 
   VkPhysicalDeviceDescriptorBufferPropertiesEXT m_DescriptorBufferProperties;
   VkPhysicalDeviceDescriptorHeapPropertiesEXT m_DescriptorHeapProperties;
+  // The VkPhysicalDeviceDescriptorSize sizes during a replay.
+  SPIRVHeapDescriptorSizes m_HeapDescriptorSizes;
 
   struct OpaqueDataOverride
   {
@@ -1605,6 +1607,8 @@ public:
   uint32_t DescriptorDataSize(VkDescriptorType type);
   uint32_t HeapDescriptorDataSize(VkDescriptorType type);
   uint32_t HeapDescriptorDataSizeForDescriptorInfo(const VkResourceDescriptorInfoEXT *info);
+
+  const SPIRVHeapDescriptorSizes &HeapDescriptorSizes() const { return m_HeapDescriptorSizes; }
 
   static uint32_t HeapReservedSize(VkPhysicalDeviceDescriptorHeapPropertiesEXT *props)
   {

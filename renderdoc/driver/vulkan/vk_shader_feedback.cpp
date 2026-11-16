@@ -354,7 +354,7 @@ void AnnotateShader(const ShaderReflection &refl, const SPIRVPatchData &patchDat
                     const char *entryName, const std::map<BindKey, BindData> &offsetMap,
                     uint32_t maxSlot, bool usePrimitiveID, VkDeviceAddress addr,
                     BufferStorageMode storageMode, bool usesMultiview, rdcarray<uint32_t> &modSpirv,
-                    std::map<uint32_t, PrintfData> &printfData)
+                    std::map<uint32_t, PrintfData> &printfData, const SPIRVHeapDescriptorSizes &sizes)
 {
   // calculate offsets for IDs on the original unmodified SPIR-V. The editor may insert some nops,
   // so we do it manually here
@@ -365,6 +365,7 @@ void AnnotateShader(const ShaderReflection &refl, const SPIRVPatchData &patchDat
 
   rdcspv::Editor editor(modSpirv);
 
+  editor.SetHeapDescriptorSizes(sizes);
   editor.Prepare();
   editor.SetBufferStorageMode(storageMode);
 
@@ -2102,14 +2103,16 @@ bool VulkanReplay::FetchShaderFeedback(uint32_t eventId)
       AnnotateShader<uint64_t>(*pipeInfo.shaders[idx].refl, *pipeInfo.shaders[idx].patchData,
                                ShaderStage(idx), entryName, feedbackData.offsetMap, maxSlot,
                                usePrimitiveID, m_PatchedShaderFeedback.FeedbackBuffer.Address(),
-                               m_StorageMode, usesMultiview, modSpirv, printfData[idx]);
+                               m_StorageMode, usesMultiview, modSpirv, printfData[idx],
+                               m_pDriver->HeapDescriptorSizes());
     }
     else
     {
       AnnotateShader<uint32_t>(*pipeInfo.shaders[idx].refl, *pipeInfo.shaders[idx].patchData,
                                ShaderStage(idx), entryName, feedbackData.offsetMap, maxSlot,
                                usePrimitiveID, m_PatchedShaderFeedback.FeedbackBuffer.Address(),
-                               m_StorageMode, usesMultiview, modSpirv, printfData[idx]);
+                               m_StorageMode, usesMultiview, modSpirv, printfData[idx],
+                               m_pDriver->HeapDescriptorSizes());
     }
 
     if(!Vulkan_Debug_FeedbackDumpDirPath().empty())

@@ -3675,6 +3675,7 @@ void VulkanReplay::PrepareStateForPatchedShader(
         {
           rdcspv::Editor editor(modSpirv);
 
+          editor.SetHeapDescriptorSizes(m_pDriver->HeapDescriptorSizes());
           editor.Prepare();
           editor.SetBufferStorageMode(m_StorageMode);
 
@@ -3734,6 +3735,7 @@ void VulkanReplay::PrepareStateForPatchedShader(
       // if we're stealing a binding point, we need to patch all other shaders
       rdcspv::Editor editor(modSpirv);
 
+      editor.SetHeapDescriptorSizes(m_pDriver->HeapDescriptorSizes());
       editor.Prepare();
       editor.SetBufferStorageMode(m_StorageMode);
 

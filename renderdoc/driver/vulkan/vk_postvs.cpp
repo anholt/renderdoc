@@ -81,10 +81,12 @@ static void ConvertToMeshOutputCompute(const ShaderReflection &refl, const SPIRV
                                        const ActionDescription *action, uint32_t numVerts,
                                        uint32_t numViews, uint32_t baseSpecConstant,
                                        rdcarray<uint32_t> &modSpirv, uint32_t &bufStride,
-                                       int defaultVertexAttributeValue)
+                                       int defaultVertexAttributeValue,
+                                       const SPIRVHeapDescriptorSizes &sizes)
 {
   rdcspv::Editor editor(modSpirv);
 
+  editor.SetHeapDescriptorSizes(sizes);
   editor.Prepare();
   editor.SetBufferStorageMode(storageMode);
 
@@ -1618,10 +1620,12 @@ static void LayOutStorageStruct(rdcspv::Editor &editor, const rdcarray<SpecConst
 
 static void AddTaskShaderPayloadStores(const rdcarray<SpecConstant> &specInfo,
                                        const rdcstr &entryName, uint32_t outSpecConstant,
-                                       rdcarray<uint32_t> &modSpirv, uint32_t &payloadSize)
+                                       rdcarray<uint32_t> &modSpirv, uint32_t &payloadSize,
+                                       const SPIRVHeapDescriptorSizes &sizes)
 {
   rdcspv::Editor editor(modSpirv);
 
+  editor.SetHeapDescriptorSizes(sizes);
   editor.Prepare();
   editor.SetBufferStorageMode(BufferStorageMode::KHR_bda64);
 
@@ -1892,10 +1896,12 @@ static void AddTaskShaderPayloadStores(const rdcarray<SpecConstant> &specInfo,
 
 static void ConvertToFixedTaskFeeder(const rdcarray<SpecConstant> &specInfo,
                                      const rdcstr &entryName, uint32_t inSpecConstant,
-                                     uint32_t payloadSize, rdcarray<uint32_t> &modSpirv)
+                                     uint32_t payloadSize, rdcarray<uint32_t> &modSpirv,
+                                     const SPIRVHeapDescriptorSizes &sizes)
 {
   rdcspv::Editor editor(modSpirv);
 
+  editor.SetHeapDescriptorSizes(sizes);
   editor.Prepare();
   editor.SetBufferStorageMode(BufferStorageMode::KHR_bda64);
 
@@ -2193,10 +2199,12 @@ static void AddMeshShaderOutputStores(const ShaderReflection &refl,
                                       const rdcarray<SpecConstant> &specInfo,
                                       const SPIRVPatchData &patchData, const rdcstr &entryName,
                                       uint32_t outSpecConstant, rdcarray<uint32_t> &modSpirv,
-                                      bool readTaskOffset, OutMeshletLayout &layout)
+                                      bool readTaskOffset, OutMeshletLayout &layout,
+                                      const SPIRVHeapDescriptorSizes &sizes)
 {
   rdcspv::Editor editor(modSpirv);
 
+  editor.SetHeapDescriptorSizes(sizes);
   editor.Prepare();
   editor.SetBufferStorageMode(BufferStorageMode::KHR_bda64);
 
@@ -3143,7 +3151,7 @@ void VulkanReplay::FetchMeshOut(uint32_t eventId, VulkanRenderState &state)
       FileIO::WriteAll(Vulkan_Debug_PostVSDumpDirPath() + "/debug_postts_before.spv", taskSpirv);
 
     AddTaskShaderPayloadStores(taskShad.specialization, taskShad.entryPoint, bufSpecConstant + 1,
-                               taskSpirv, taskPayloadSize);
+                               taskSpirv, taskPayloadSize, m_pDriver->HeapDescriptorSizes());
 
     if(!Vulkan_Debug_PostVSDumpDirPath().empty())
       FileIO::WriteAll(Vulkan_Debug_PostVSDumpDirPath() + "/debug_postts_after.spv", taskSpirv);
@@ -3549,7 +3557,7 @@ void VulkanReplay::FetchMeshOut(uint32_t eventId, VulkanRenderState &state)
 
   AddMeshShaderOutputStores(*meshrefl, meshShad.specialization, *meshShad.patchData,
                             meshShad.entryPoint, bufSpecConstant, modSpirv, taskDataAddress != 0,
-                            layout);
+                            layout, m_pDriver->HeapDescriptorSizes());
 
   if(!Vulkan_Debug_PostVSDumpDirPath().empty())
     FileIO::WriteAll(Vulkan_Debug_PostVSDumpDirPath() + "/debug_postms_after.spv", modSpirv);
@@ -3717,7 +3725,7 @@ void VulkanReplay::FetchMeshOut(uint32_t eventId, VulkanRenderState &state)
     modSpirv = taskInfo.spirv.GetSPIRV();
 
     ConvertToFixedTaskFeeder(taskShad.specialization, taskShad.entryPoint, bufSpecConstant + 1,
-                             taskPayloadSize, modSpirv);
+                             taskPayloadSize, modSpirv, m_pDriver->HeapDescriptorSizes());
 
     if(!Vulkan_Debug_PostVSDumpDirPath().empty())
       FileIO::WriteAll(Vulkan_Debug_PostVSDumpDirPath() + "/debug_postts_feeder.spv", modSpirv);
@@ -5277,7 +5285,8 @@ void VulkanReplay::FetchVSOut(uint32_t eventId, VulkanRenderState &state)
 
   ConvertToMeshOutputCompute(*refl, *vertShad.patchData, vertShad.entryPoint, m_StorageMode,
                              vertexAttrInfo, action, numVerts, numViews, baseSpecConstant, modSpirv,
-                             bufStride, defaultVertexAttributeValue);
+                             bufStride, defaultVertexAttributeValue,
+                             m_pDriver->HeapDescriptorSizes());
 
   if(!Vulkan_Debug_PostVSDumpDirPath().empty())
     FileIO::WriteAll(Vulkan_Debug_PostVSDumpDirPath() + "/debug_postvs_comp.spv", modSpirv);
