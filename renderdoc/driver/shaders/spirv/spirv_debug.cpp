@@ -299,8 +299,8 @@ void ThreadState::EnterFunction(const rdcarray<Id> &arguments)
 
   size_t i = 0;
   // handle any variable declarations
-  while(OpDecoder(it).op == Op::Variable || OpDecoder(it).op == Op::Line ||
-        OpDecoder(it).op == Op::NoLine)
+  while(OpDecoder(it).op == Op::Variable || OpDecoder(it).op == Op::UntypedVariableKHR ||
+        OpDecoder(it).op == Op::Line || OpDecoder(it).op == Op::NoLine)
   {
     if(OpDecoder(it).op == Op::Line || OpDecoder(it).op == Op::NoLine)
     {
@@ -308,19 +308,38 @@ void ThreadState::EnterFunction(const rdcarray<Id> &arguments)
       continue;
     }
 
-    OpVariable decl(it);
+    Id result, resultType, dataType, initializer;
+
+    if(OpDecoder(it).op == Op::Variable)
+    {
+      OpVariable decl(it);
+      result = decl.result;
+      resultType = decl.resultType;
+      if(decl.HasInitializer())
+        initializer = decl.initializer;
+    }
+    else
+    {
+      RDCASSERT(OpDecoder(it).op == Op::UntypedVariableKHR);
+      OpUntypedVariableKHR decl(it);
+      result = decl.result;
+      resultType = decl.resultType;
+      dataType = decl.dataType;
+      if(decl.HasInitializer())
+        initializer = decl.initializer;
+    }
 
     ShaderVariable &stackvar = frame->locals[i];
-    stackvar.name = GetRawName(decl.result);
+    stackvar.name = GetRawName(result);
 
-    rdcstr sourceName = debugger.GetHumanName(decl.result);
+    rdcstr sourceName = debugger.GetHumanName(result);
 
-    debugger.AllocateVariable(decl.result, decl.resultType, stackvar);
+    debugger.AllocateVariable(result, resultType, dataType, stackvar);
 
-    if(decl.HasInitializer())
-      AssignValue(stackvar, ids[decl.initializer]);
+    if(initializer != Id())
+      AssignValue(stackvar, ids[initializer]);
 
-    SetDst(decl.result, debugger.MakePointerVariable(decl.result, &stackvar));
+    SetDst(result, debugger.MakePointerVariable(result, &stackvar));
 
     it++;
     i++;
@@ -1045,7 +1064,7 @@ void ThreadState::StepNext(bool useDebugState, const uint32_t steps,
         indices.push_back(uintComp(GetSrc(id), 0));
 
       Id baseId = debugger.GetPointerBaseId(ids[chain.base]);
-      SetDst(chain.result, debugger.MakeCompositePointer(ids[chain.base], baseId, indices));
+      SetDst(chain.result, debugger.MakeCompositePointer(ids[chain.base], baseId, indices, Id()));
 
       // create duplicate GSM pointers for the active thread which point to the global GSM not the local GSM cache
       if(hasDebugState)
@@ -1053,7 +1072,38 @@ void ThreadState::StepNext(bool useDebugState, const uint32_t steps,
         auto gsmPtrIt = gsmPointers.find(chain.base);
         if(gsmPtrIt != gsmPointers.end())
         {
-          ShaderVariable gsmGlobal = debugger.MakeCompositePointer(gsmPtrIt->second, baseId, indices);
+          ShaderVariable gsmGlobal =
+              debugger.MakeCompositePointer(gsmPtrIt->second, baseId, indices, Id());
+          gsmGlobal.name = GetRawName(chain.result);
+          gsmPointers[chain.result] = gsmGlobal;
+        }
+      }
+      break;
+    }
+    case Op::UntypedAccessChainKHR:
+    case Op::UntypedInBoundsAccessChainKHR:
+    {
+      OpUntypedAccessChainKHR chain(it);
+
+      rdcarray<uint32_t> indices;
+
+      // evaluate the indices
+      indices.reserve(chain.indexes.size());
+      for(Id id : chain.indexes)
+        indices.push_back(uintComp(GetSrc(id), 0));
+
+      Id baseId = debugger.GetPointerBaseId(ids[chain.base]);
+      SetDst(chain.result,
+             debugger.MakeCompositePointer(ids[chain.base], baseId, indices, chain.baseType));
+
+      // create duplicate GSM pointers for the active thread which point to the global GSM not the local GSM cache
+      if(hasDebugState)
+      {
+        auto gsmPtrIt = gsmPointers.find(chain.base);
+        if(gsmPtrIt != gsmPointers.end())
+        {
+          ShaderVariable gsmGlobal =
+              debugger.MakeCompositePointer(gsmPtrIt->second, baseId, indices, chain.baseType);
           gsmGlobal.name = GetRawName(chain.result);
           gsmPointers[chain.result] = gsmGlobal;
         }
@@ -1079,7 +1129,7 @@ void ThreadState::StepNext(bool useDebugState, const uint32_t steps,
       uint64_t byteOffset = element * debugger.GetPointerArrayStride(base);
       base.SetTypedPointer(val.pointer + byteOffset, val.shader, val.pointerTypeID);
       Id baseId = debugger.GetPointerBaseId(ids[chain.base]);
-      SetDst(chain.result, debugger.MakeCompositePointer(base, baseId, indices));
+      SetDst(chain.result, debugger.MakeCompositePointer(base, baseId, indices, Id()));
 
       // create duplicate GSM pointers for the active thread which point to the global GSM not the local GSM cache
       if(hasDebugState)
@@ -1091,7 +1141,7 @@ void ThreadState::StepNext(bool useDebugState, const uint32_t steps,
           PointerVal gsmVal = gsmBase.GetPointer();
           gsmBase.SetTypedPointer(gsmVal.pointer + byteOffset, gsmVal.shader, gsmVal.pointerTypeID);
 
-          ShaderVariable gsmGlobal = debugger.MakeCompositePointer(gsmBase, baseId, indices);
+          ShaderVariable gsmGlobal = debugger.MakeCompositePointer(gsmBase, baseId, indices, Id());
           gsmGlobal.name = GetRawName(chain.result);
           gsmPointers[chain.result] = gsmGlobal;
         }
@@ -1099,10 +1149,28 @@ void ThreadState::StepNext(bool useDebugState, const uint32_t steps,
       break;
     }
     case Op::ArrayLength:
+    case Op::UntypedArrayLengthKHR:
     {
-      OpArrayLength len(it);
+      Id pointerId, resultId, structTypeId;
+      uint32_t arraymember;
+      if(opdata.op == Op::ArrayLength)
+      {
+        OpArrayLength len(it);
+        pointerId = len.structure;
+        structTypeId = debugger.GetTypeForId(pointerId).InnerType();
+        arraymember = len.arraymember;
+        resultId = len.result;
+      }
+      else
+      {
+        OpUntypedArrayLengthKHR len(it);
+        pointerId = len.pointer;
+        structTypeId = len.structure;
+        arraymember = len.arraymember;
+        resultId = len.result;
+      }
 
-      ShaderVariable structPointer = GetSrc(len.structure);
+      ShaderVariable structPointer = GetSrc(pointerId);
 
       // "Structure must be a logical pointer..." which is opaqaue in RD terminolgoy
       RDCASSERT(debugger.IsOpaquePointer(structPointer));
@@ -1112,10 +1180,8 @@ void ThreadState::StepNext(bool useDebugState, const uint32_t steps,
       uint64_t offset = debugger.GetPointerByteOffset(structPointer);
 
       // add the offset of the member
-      const DataType &pointerType = debugger.GetTypeForId(len.structure);
-      const DataType &structType = debugger.GetType(pointerType.InnerType());
-
-      offset += structType.children[len.arraymember].decorations.offset;
+      const DataType &structType = debugger.GetType(structTypeId);
+      offset += structType.children[arraymember].decorations.offset;
 
       ShaderVariable result;
       result.rows = result.columns = 1;
@@ -1137,7 +1203,7 @@ void ThreadState::StepNext(bool useDebugState, const uint32_t steps,
       }
       uint64_t byteLen = bufferLen - offset;
 
-      const Decorations &dec = debugger.GetDecorations(structType.children[len.arraymember].type);
+      const Decorations &dec = debugger.GetDecorations(structType.children[arraymember].type);
 
       RDCASSERT(dec.flags & Decorations::HasArrayStride);
       byteLen /= dec.arrayStride;
@@ -1146,7 +1212,7 @@ void ThreadState::StepNext(bool useDebugState, const uint32_t steps,
       result.type = VarType::UInt;
       setUint64Comp(result, 0, byteLen);
 
-      SetDst(len.result, result);
+      SetDst(resultId, result);
 
       break;
     }
@@ -1264,8 +1330,8 @@ void ThreadState::StepNext(bool useDebugState, const uint32_t steps,
 
       // to re-use composite/access chain logic, temporarily make a pointer to the composite
       // (illegal in SPIR-V)
-      ShaderVariable ptr =
-          debugger.MakeCompositePointer(ids[extract.composite], extract.composite, extract.indexes);
+      ShaderVariable ptr = debugger.MakeCompositePointer(ids[extract.composite], extract.composite,
+                                                         extract.indexes, Id());
 
       // then evaluate it, to get the extracted value
       ShaderVariable val;
@@ -5431,12 +5497,8 @@ void ThreadState::StepNext(bool useDebugState, const uint32_t steps,
     case Op::EnqueueNodePayloadsAMDX:
     case Op::IsNodePayloadValidAMDX:
     case Op::UntypedGroupAsyncCopyKHR:
-    case Op::UntypedVariableKHR:
-    case Op::UntypedAccessChainKHR:
-    case Op::UntypedInBoundsAccessChainKHR:
     case Op::UntypedInBoundsPtrAccessChainKHR:
     case Op::UntypedPtrAccessChainKHR:
-    case Op::UntypedArrayLengthKHR:
     case Op::UntypedPrefetchKHR:
     case Op::BitCastArrayQCOM:
     case Op::CompositeConstructCoopMatQCOM:
@@ -5675,6 +5737,7 @@ void ThreadState::StepNext(bool useDebugState, const uint32_t steps,
     case Op::FunctionParameter:
     case Op::FunctionEnd:
     case Op::Variable:
+    case Op::UntypedVariableKHR:
     {
       // these should be handled elsewhere specially
       RDCERR("Encountered SPIR-V operation %s in general dispatch loop", ToStr(opdata.op).c_str());
