@@ -49,6 +49,7 @@ enum class PointerFlags
   SSBO = 0x2,
   GlobalArrayBinding = 0x4,
   DereferencedPhysical = 0x8,
+  ConstantBlockByteAddressed = 0x10,
 };
 
 BITMASK_OPERATORS(PointerFlags);
@@ -470,6 +471,7 @@ void Reflector::CheckDebuggable(bool &debuggable, rdcstr &debugStatus) const
       "SPV_KHR_vulkan_memory_model",
       "SPV_KHR_compute_shader_derivatives",
       "SPV_KHR_integer_dot_product",
+      "SPV_KHR_untyped_pointers",
 
       // EXT extensions
       "SPV_EXT_demote_to_helper_invocation",
@@ -631,6 +633,7 @@ void Reflector::CheckDebuggable(bool &debuggable, rdcstr &debugStatus) const
       case Capability::FMAKHR:
       case Capability::Shader64BitIndexingEXT:
       case Capability::FragmentShadingRateKHR:
+      case Capability::UntypedPointersKHR:
       {
         supported = true;
         break;
@@ -679,13 +682,6 @@ void Reflector::CheckDebuggable(bool &debuggable, rdcstr &debugStatus) const
 
       // SPV_KHR_fragment_shader_barycentric
       case Capability::FragmentBarycentricKHR:
-      {
-        supported = false;
-        break;
-      }
-
-      // SPV_KHR_untyped_pointers
-      case Capability::UntypedPointersKHR:
       {
         supported = false;
         break;
@@ -1481,6 +1477,15 @@ ShaderDebugTrace *Debugger::BeginDebug(DebugAPIWrapper *api, const ShaderStage s
 
           if(api->GetGraphicsAPI() == GraphicsAPI::Vulkan)
             RDCASSERT(binding.index != ~0U);
+
+          // If we're using untyped pointers, then access UBOs as a block of
+          // bytes, like we do for SSBOs.  This allows reads to get retyped, as
+          // opposed to the tree structure.
+          if(capabilities.find(rdcspv::Capability::UntypedPointersKHR) != capabilities.end())
+          {
+            enablePointerFlags(var, PointerFlags::ConstantBlockByteAddressed);
+            var.SetBindIndex(binding);
+          }
 
           auto cbufferCallback = [this, &binding](
                                      ShaderVariable &var, const Decorations &curDecorations,
@@ -3328,7 +3333,7 @@ ShaderVariable Debugger::MakePointerVariable(Id id, const ShaderVariable *v, uin
 }
 
 ShaderVariable Debugger::MakeCompositePointer(const ShaderVariable &base, Id id,
-                                              rdcarray<uint32_t> &indices) const
+                                              rdcarray<uint32_t> &indices, Id baseTypeOverride) const
 {
   const ShaderVariable *leaf = &base;
 
@@ -3356,7 +3361,7 @@ ShaderVariable Debugger::MakeCompositePointer(const ShaderVariable &base, Id id,
   }
 
   if((leaf->type == VarType::ReadWriteResource && checkPointerFlags(*leaf, PointerFlags::SSBO)) ||
-     physicalPointer)
+     checkPointerFlags(*leaf, PointerFlags::ConstantBlockByteAddressed) || physicalPointer)
   {
     ShaderVariable ret;
     uint64_t byteOffset = 0;
@@ -3395,6 +3400,9 @@ ShaderVariable Debugger::MakeCompositePointer(const ShaderVariable &base, Id id,
 
     if(typeId != rdcspv::Id())
       type = &dataTypes[typeId];
+
+    if(baseTypeOverride != Id())
+      type = &dataTypes[baseTypeOverride];
 
     // first walk any aggregate types
     size_t i = 0;
@@ -3683,7 +3691,8 @@ DeviceOpResult Debugger::ReadFromPointer(const ShaderVariable &ptr, ShaderVariab
       ret = ShaderVariable(ptr.name, 0, 0, 0, 0);
       return DeviceOpResult::Succeeded;
     }
-    if(inner->type == VarType::ReadWriteResource && checkPointerFlags(*inner, PointerFlags::SSBO))
+    if((inner->type == VarType::ReadWriteResource && checkPointerFlags(*inner, PointerFlags::SSBO)) ||
+       checkPointerFlags(*inner, PointerFlags::ConstantBlockByteAddressed))
     {
       if(typeId == Id())
         typeId = getBufferTypeId(ptr);
@@ -4143,10 +4152,12 @@ rdcstr Debugger::GetHumanName(Id id) const
   return name;
 }
 
-void Debugger::AllocateVariable(Id id, Id typeId, ShaderVariable &outVar) const
+void Debugger::AllocateVariable(Id id, Id typeId, Id dataType, ShaderVariable &outVar) const
 {
   // allocs should always be pointers
   RDCASSERT(dataTypes[typeId].type == DataType::PointerType);
+  if(dataType == Id())
+    dataType = dataTypes[typeId].InnerType();
 
   auto initCallback = [](ShaderVariable &var, const Decorations &, const DataType &, uint64_t,
                          const rdcstr &) {
@@ -4159,8 +4170,8 @@ void Debugger::AllocateVariable(Id id, Id typeId, ShaderVariable &outVar) const
     memset(&var.value, 0xcc, sizeof(var.value));
   };
 
-  WalkVariable<ShaderVariable, true>(Decorations(), dataTypes[dataTypes[typeId].InnerType()], ~0U,
-                                     false, outVar, rdcstr(), initCallback);
+  WalkVariable<ShaderVariable, true>(Decorations(), dataTypes[dataType], ~0U, false, outVar,
+                                     rdcstr(), initCallback);
 }
 
 template <typename ShaderVarType, bool allocate>
@@ -4739,6 +4750,8 @@ void Debugger::RegisterOp(Iter it)
           if(strings[dbg.arg<Id>(7)].empty())
             strings[dbg.arg<Id>(7)] = strings[dbg.arg<Id>(0)];
 
+          // Note that OpVariable and OpUntypedVariableKHR have the storageClass
+          // and result fields in the same position.
           OpVariable var(GetID(dbg.arg<Id>(7)));
 
           if(var.storageClass == StorageClass::Private ||
