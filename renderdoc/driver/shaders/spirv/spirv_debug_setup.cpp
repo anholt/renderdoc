@@ -1173,6 +1173,10 @@ ShaderDebugTrace *Debugger::BeginDebug(DebugAPIWrapper *api, const ShaderStage s
         : id(i), globalStorage(th), globalIndex(storage.size() - 1)
     {
     }
+    PointerId(Id i, rdcarray<ShaderVariable> GlobalState::*th, size_t index)
+        : id(i), globalStorage(th), globalIndex(index)
+    {
+    }
     PointerId(Id i, rdcarray<ShaderVariable> ThreadState::*th, rdcarray<ShaderVariable> &storage)
         : id(i), threadStorage(th), threadIndex(storage.size() - 1)
     {
@@ -1218,6 +1222,8 @@ ShaderDebugTrace *Debugger::BeginDebug(DebugAPIWrapper *api, const ShaderStage s
   // tracking for any GL bare uniforms
   uint32_t uniformsCBuffer = ~0U;
   rdcarray<rdcpair<rdcspv::Id, size_t>> bareUniformPointers;
+
+  global.constantBlocks.resize(patchData.cblockInterface.size());
 
   // allocate storage for globals with opaque storage classes, and prepare to set up pointers to
   // them for the global variables themselves
@@ -1572,8 +1578,17 @@ ShaderDebugTrace *Debugger::BeginDebug(DebugAPIWrapper *api, const ShaderStage s
           sourceVar.columns = 1;
           sourceVar.variables.push_back(DebugVariableReference(DebugVariableType::Constant, var.name));
 
-          global.constantBlocks.push_back(var);
-          pointerIDs.push_back(GLOBAL_POINTER(v.id, constantBlocks));
+          size_t slot = binding.index;
+          if(slot >= global.constantBlocks.size())
+          {
+            slot = global.constantBlocks.size();
+            global.constantBlocks.push_back(var);
+          }
+          else
+          {
+            global.constantBlocks[slot] = var;
+          }
+          pointerIDs.push_back(PointerId(v.id, &GlobalState::constantBlocks, slot));
         }
 
         ret->sourceVars.push_back(sourceVar);
