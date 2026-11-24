@@ -1092,7 +1092,18 @@ void ThreadState::StepNext(bool useDebugState, const uint32_t steps,
       for(Id id : chain.indexes)
         indices.push_back(uintComp(GetSrc(id), 0));
 
-      Id baseId = debugger.GetPointerBaseId(ids[chain.base]);
+      ShaderVariable &base = ids[chain.base];
+      Id baseId = debugger.GetPointerBaseId(base);
+
+      if(debugger.IsHeapPointer(base))
+      {
+        uint32_t arrayElement = chain.indexes.size() > 0 ? indices[0] : 0;
+        ShaderVariable result = debugger.MakeHeapChainPointer(chain.result, ids[chain.baseType],
+                                                              chain.baseType, arrayElement);
+        SetDst(chain.result, result);
+        break;
+      }
+
       SetDst(chain.result,
              debugger.MakeCompositePointer(ids[chain.base], baseId, indices, chain.baseType));
 
@@ -1110,6 +1121,15 @@ void ThreadState::StepNext(bool useDebugState, const uint32_t steps,
       }
       break;
     }
+
+    case Op::BufferPointerEXT:
+    {
+      OpBufferPointerEXT bp(it);
+      rdcarray<uint32_t> noIndices;
+      SetDst(bp.result, debugger.MakeCompositePointer(ids[bp.buffer], bp.result, noIndices, Id()));
+      break;
+    }
+
     case Op::PtrAccessChain:
     case Op::InBoundsPtrAccessChain:
     {
@@ -5504,9 +5524,7 @@ void ThreadState::StepNext(bool useDebugState, const uint32_t steps,
     case Op::CompositeConstructCoopMatQCOM:
     case Op::CompositeExtractCoopMatQCOM:
     case Op::ExtractSubArrayQCOM:
-    case Op::BufferPointerEXT:
     case Op::UntypedImageTexelPointerEXT:
-    case Op::ConstantSizeOfEXT:
     case Op::HitObjectRecordFromQueryEXT:
     case Op::HitObjectRecordMissMotionEXT:
     case Op::HitObjectGetIntersectionTriangleVertexPositionsEXT:
@@ -5598,6 +5616,7 @@ void ThreadState::StepNext(bool useDebugState, const uint32_t steps,
     case Op::Constant:
     case Op::ConstantComposite:
     case Op::ConstantSampler:
+    case Op::ConstantSizeOfEXT:
     case Op::ConstantNull:
     case Op::SpecConstantTrue:
     case Op::SpecConstantFalse:
