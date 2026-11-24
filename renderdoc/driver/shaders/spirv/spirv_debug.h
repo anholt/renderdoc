@@ -266,6 +266,8 @@ public:
   rdcarray<ShaderVariable> readWriteResources;
   rdcarray<ShaderVariable> samplers;
 
+  rdcarray<ShaderVariable> descriptorHeaps;
+
   SparseIdMap<ExtInstDispatcher> extInsts;
 
   uint64_t clock;
@@ -732,11 +734,14 @@ public:
   uint32_t GetPointerArrayStride(const ShaderVariable &ptr) const;
   bool IsOpaquePointer(const ShaderVariable &v) const;
   bool IsPhysicalPointer(const ShaderVariable &v) const;
+  bool IsHeapPointer(const ShaderVariable &v) const;
 
   bool ArePointersAndEqual(const ShaderVariable &a, const ShaderVariable &b) const;
   DeviceOpResult WriteThroughPointer(ShaderVariable &ptr, const ShaderVariable &val, Id typeId) const;
   ShaderVariable MakeCompositePointer(const ShaderVariable &base, Id id,
                                       rdcarray<uint32_t> &indices, Id baseTypeOverride) const;
+  ShaderVariable MakeHeapChainPointer(Id result, const ShaderVariable &base, Id baseType,
+                                      uint32_t arrayElement) const;
 
   DebugAPIWrapper *GetAPIWrapper() const;
   uint32_t GetNumInstructions() const { return (uint32_t)instructionOffsets.size(); }

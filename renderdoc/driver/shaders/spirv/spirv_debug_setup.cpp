@@ -50,6 +50,8 @@ enum class PointerFlags
   GlobalArrayBinding = 0x4,
   DereferencedPhysical = 0x8,
   ConstantBlockByteAddressed = 0x10,
+  DescriptorHeap = 0x20,    // Whether the pointer is the resource or sampler heaps.
+  SamplerHeap = 0x40,       // Whether the DescriptorHeap pointer is the sampler heap.
 };
 
 BITMASK_OPERATORS(PointerFlags);
@@ -475,6 +477,7 @@ void Reflector::CheckDebuggable(bool &debuggable, rdcstr &debugStatus) const
 
       // EXT extensions
       "SPV_EXT_demote_to_helper_invocation",
+      "SPV_EXT_descriptor_heap",
       "SPV_EXT_descriptor_indexing",
       "SPV_EXT_fragment_fully_covered",
       "SPV_EXT_fragment_invocation_density",
@@ -634,6 +637,7 @@ void Reflector::CheckDebuggable(bool &debuggable, rdcstr &debugStatus) const
       case Capability::Shader64BitIndexingEXT:
       case Capability::FragmentShadingRateKHR:
       case Capability::UntypedPointersKHR:
+      case Capability::DescriptorHeapEXT:
       {
         supported = true;
         break;
@@ -766,13 +770,6 @@ void Reflector::CheckDebuggable(bool &debuggable, rdcstr &debugStatus) const
 
       // SPV_EXT_long_vector
       case Capability::LongVectorEXT:
-      {
-        supported = false;
-        break;
-      }
-
-      // SPV_EXT_descriptor_heap
-      case Capability::DescriptorHeapEXT:
       {
         supported = false;
         break;
@@ -1218,6 +1215,7 @@ ShaderDebugTrace *Debugger::BeginDebug(DebugAPIWrapper *api, const ShaderStage s
   // tracking for any GL bare uniforms
   uint32_t uniformsCBuffer = ~0U;
   rdcarray<rdcpair<rdcspv::Id, size_t>> bareUniformPointers;
+  rdcarray<rdcpair<rdcspv::Id, size_t>> heapPointers;
 
   global.constantBlocks.resize(patchData.cblockInterface.size());
 
@@ -1651,6 +1649,17 @@ ShaderDebugTrace *Debugger::BeginDebug(DebugAPIWrapper *api, const ShaderStage s
       if(decorations[v.id].flags & Decorations::HasLocation)
         location = decorations[v.id].location;
 
+      // Give heap vars a dummy pointer that just notes the pointer is to one of the heaps.
+      if(decorations[v.id].IsHeap())
+      {
+        enablePointerFlags(var, PointerFlags::DescriptorHeap);
+        if(decorations[v.id].builtIn == BuiltIn::SamplerHeapEXT)
+          enablePointerFlags(var, PointerFlags::SamplerHeap);
+        heapPointers.push_back(make_rdcpair(v.id, global.descriptorHeaps.size()));
+        global.descriptorHeaps.push_back(var);
+        continue;
+      }
+
       // don't step into arrays when they're bare uniforms with locations
       if(innertype->type == DataType::ArrayType && location == ~0U)
       {
@@ -2008,6 +2017,81 @@ ShaderDebugTrace *Debugger::BeginDebug(DebugAPIWrapper *api, const ShaderStage s
     }
   }
 
+  for(auto type : patchData.heapInterfaceTypes)
+  {
+    ShaderVariable var;
+    var.columns = 1;
+    var.rows = 1;
+    var.name = GetRawName(type);
+
+    const DataType *elem = &dataTypes[type];
+    if(elem->type == DataType::ArrayType)
+      elem = &dataTypes[elem->InnerType()];
+
+    bool ssbo = elem->type == DataType::BufferType &&
+                bufferTypes[elem->id].storage == StorageClass::StorageBuffer;
+
+    ShaderBindIndex bind;
+    int32_t idx;
+    if((idx = patchData.cblockInterface.indexOf(type)) >= 0)
+    {
+      var.type = VarType::ConstantBlock;
+      var.SetBindIndex(ShaderBindIndex(DescriptorCategory::ConstantBlock, (uint32_t)idx));
+      global.constantBlocks.push_back(var);
+      pointerIDs.push_back(GLOBAL_POINTER(type, constantBlocks));
+    }
+    else if((idx = patchData.samplerInterface.indexOf(type)) >= 0)
+    {
+      var.type = VarType::Sampler;
+      var.SetBindIndex(ShaderBindIndex(DescriptorCategory::Sampler, (uint32_t)idx));
+      global.samplers.push_back(var);
+      pointerIDs.push_back(GLOBAL_POINTER(type, samplers));
+    }
+    else if((idx = patchData.roInterface.indexOf(type)) >= 0)
+    {
+      var.type = VarType::ReadOnlyResource;
+      var.SetBindIndex(ShaderBindIndex(DescriptorCategory::ReadOnlyResource, (uint32_t)idx));
+      global.readOnlyResources.push_back(var);
+      pointerIDs.push_back(GLOBAL_POINTER(type, readOnlyResources));
+    }
+    else if((idx = patchData.rwInterface.indexOf(type)) >= 0)
+    {
+      var.type = VarType::ReadWriteResource;
+      var.SetBindIndex(ShaderBindIndex(DescriptorCategory::ReadWriteResource, (uint32_t)idx));
+
+      if(ssbo)
+      {
+        enablePointerFlags(var, PointerFlags::SSBO);
+      }
+      else if(elem->type == DataType::ImageType)
+      {
+        uint32_t texType = DebugAPIWrapper::Float_Texture;
+        if(imageTypes[elem->id].dim == Dim::Buffer)
+          texType |= DebugAPIWrapper::Buffer_Texture;
+
+        if(imageTypes[elem->id].dim == Dim::SubpassData)
+          texType |= DebugAPIWrapper::Subpass_Texture;
+
+        if(imageTypes[elem->id].retType.type == Op::TypeInt)
+        {
+          if(imageTypes[elem->id].retType.signedness)
+            texType |= DebugAPIWrapper::SInt_Texture;
+          else
+            texType |= DebugAPIWrapper::UInt_Texture;
+        }
+        setTextureType(var, (DebugAPIWrapper::TextureType)texType);
+      }
+
+      global.readWriteResources.push_back(var);
+      pointerIDs.push_back(GLOBAL_POINTER(type, readWriteResources));
+    }
+    else
+    {
+      RDCERR("heap interface type not found in spirv patch lists");
+      continue;
+    };
+  }
+
   std::sort(liveGlobals.begin(), liveGlobals.end());
 
   rdcarray<ThreadIndex> threadIds;
@@ -2051,6 +2135,12 @@ ShaderDebugTrace *Debugger::BeginDebug(DebugAPIWrapper *api, const ShaderStage s
     {
       lane.ids[u.first] =
           MakePointerVariable(u.first, &global.constantBlocks[uniformsCBuffer].members[u.second]);
+    }
+
+    for(const rdcpair<rdcspv::Id, size_t> &heap : heapPointers)
+    {
+      ShaderVariable &var = global.descriptorHeaps[heap.second];
+      lane.ids[heap.first] = MakePointerVariable(heap.first, &var);
     }
 
     if(isActiveLane)
@@ -3593,6 +3683,15 @@ ShaderVariable Debugger::MakeCompositePointer(const ShaderVariable &base, Id id,
   return ret;
 }
 
+ShaderVariable Debugger::MakeHeapChainPointer(Id result, const ShaderVariable &base, Id baseType,
+                                              uint32_t arrayElement) const
+{
+  ShaderVariable ret = MakePointerVariable(result, getPointer(base));
+  setBindArrayIndex(ret, arrayElement);
+  setBaseId(ret, baseType);
+  return ret;
+}
+
 uint64_t Debugger::GetPointerByteOffset(const ShaderVariable &ptr) const
 {
   return getByteOffset(ptr);
@@ -3912,6 +4011,12 @@ bool Debugger::IsPhysicalPointer(const ShaderVariable &ptr) const
       return true;
   }
   return false;
+}
+
+bool Debugger::IsHeapPointer(const ShaderVariable &ptr) const
+{
+  return ptr.type == VarType::GPUPointer && !IsPhysicalPointer(ptr) &&
+         checkPointerFlags(*getPointer(ptr), PointerFlags::DescriptorHeap);
 }
 
 bool Debugger::ArePointersAndEqual(const ShaderVariable &a, const ShaderVariable &b) const
