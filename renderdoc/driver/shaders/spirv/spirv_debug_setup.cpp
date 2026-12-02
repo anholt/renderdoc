@@ -227,6 +227,26 @@ static const void *VarElemPointer(const ShaderVariable &var, uint32_t comp)
 
 namespace rdcspv
 {
+
+static DebugAPIWrapper::TextureType convert(Image &image)
+{
+  uint32_t texType = DebugAPIWrapper::Float_Texture;
+  if(image.dim == Dim::Buffer)
+    texType |= DebugAPIWrapper::Buffer_Texture;
+
+  if(image.dim == Dim::SubpassData)
+    texType |= DebugAPIWrapper::Subpass_Texture;
+
+  if(image.retType.type == Op::TypeInt)
+  {
+    if(image.retType.signedness)
+      texType |= DebugAPIWrapper::SInt_Texture;
+    else
+      texType |= DebugAPIWrapper::UInt_Texture;
+  }
+  return (DebugAPIWrapper::TextureType)texType;
+}
+
 ShaderVariable ThreadDebugBreak(ThreadState &state, uint32_t, const rdcarray<Id> &)
 {
   state.DebugBreak();
@@ -1673,7 +1693,7 @@ ShaderDebugTrace *Debugger::BeginDebug(DebugAPIWrapper *api, const ShaderStage s
 
           VarType memberType = VarType::ReadOnlyResource;
           DescriptorCategory descCat = DescriptorCategory::ReadOnlyResource;
-          uint32_t texType = DebugAPIWrapper::Float_Texture;
+          DebugAPIWrapper::TextureType texType = DebugAPIWrapper::Float_Texture;
 
           if(baseType == DataType::SamplerType)
           {
@@ -1692,19 +1712,7 @@ ShaderDebugTrace *Debugger::BeginDebug(DebugAPIWrapper *api, const ShaderStage s
 
             RDCASSERT(imageTypes[imgid].dim != Dim::Max);
 
-            if(imageTypes[imgid].dim == Dim::Buffer)
-              texType |= DebugAPIWrapper::Buffer_Texture;
-
-            if(imageTypes[imgid].dim == Dim::SubpassData)
-              texType |= DebugAPIWrapper::Subpass_Texture;
-
-            if(imageTypes[imgid].retType.type == Op::TypeInt)
-            {
-              if(imageTypes[imgid].retType.signedness)
-                texType |= DebugAPIWrapper::SInt_Texture;
-              else
-                texType |= DebugAPIWrapper::UInt_Texture;
-            }
+            texType = convert(imageTypes[imgid]);
 
             if(imageTypes[imgid].sampled == 2 && imageTypes[imgid].dim != Dim::SubpassData)
             {
@@ -1733,7 +1741,7 @@ ShaderDebugTrace *Debugger::BeginDebug(DebugAPIWrapper *api, const ShaderStage s
 
             if((memberType == VarType::ReadOnlyResource) ||
                (memberType == VarType::ReadWriteResource))
-              setTextureType(member, (DebugAPIWrapper::TextureType)texType);
+              setTextureType(member, texType);
 
             // on GL we may have textures which are dead-code eliminated but remain part of the simulated
             // code. Because we base our interfaces off the GLSL reflected data it may not be present.
@@ -1802,10 +1810,6 @@ ShaderDebugTrace *Debugger::BeginDebug(DebugAPIWrapper *api, const ShaderStage s
         var.type = VarType::ReadOnlyResource;
         debugType = DebugVariableType::ReadOnlyResource;
 
-        // store the texture type here, since the image may be copied around and combined with a
-        // sampler, so accessing the original type might be non-trivial at point of access
-        uint32_t texType = DebugAPIWrapper::Float_Texture;
-
         Id imgid = innertype->id;
 
         if(innertype->type == DataType::SampledImageType)
@@ -1813,21 +1817,9 @@ ShaderDebugTrace *Debugger::BeginDebug(DebugAPIWrapper *api, const ShaderStage s
 
         RDCASSERT(imageTypes[imgid].dim != Dim::Max);
 
-        if(imageTypes[imgid].dim == Dim::Buffer)
-          texType |= DebugAPIWrapper::Buffer_Texture;
-
-        if(imageTypes[imgid].dim == Dim::SubpassData)
-          texType |= DebugAPIWrapper::Subpass_Texture;
-
-        if(imageTypes[imgid].retType.type == Op::TypeInt)
-        {
-          if(imageTypes[imgid].retType.signedness)
-            texType |= DebugAPIWrapper::SInt_Texture;
-          else
-            texType |= DebugAPIWrapper::UInt_Texture;
-        }
-
-        setTextureType(var, (DebugAPIWrapper::TextureType)texType);
+        // store the texture type here, since the image may be copied around and combined with a
+        // sampler, so accessing the original type might be non-trivial at point of access
+        setTextureType(var, convert(imageTypes[imgid]));
 
         if(imageTypes[imgid].sampled == 2 && imageTypes[imgid].dim != Dim::SubpassData)
         {
